@@ -4,3 +4,6 @@ __pycache__/
 .pytest_cache/
 data/
 .uv-cache/
+
+# Local database and document backups (contain confidential data)
+backups/

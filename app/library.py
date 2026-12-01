@@ -22,6 +22,17 @@ CATEGORIES = {
 ROOT = storage.ROOT / "biblioteca" / "escritorio-local"
 
 
+def _embed_texts(texts: list[str], *, query: bool = False) -> list[list[float]]:
+    # Lazy import avoids the library <-> intelligence module import cycle.
+    from .intelligence import embed
+    return embed(texts, query=query)
+
+
+def _embedding_model() -> str:
+    from .intelligence import embedding_model
+    return embedding_model()
+
+
 def _folder(category: str, document_id: str) -> Path:
     if category not in CATEGORIES or not re.fullmatch(r"[a-f0-9]{32}", document_id):
         raise ValueError("Categoria ou identificador inválido")
@@ -63,10 +74,10 @@ def add_document(category: str, name: str, data: bytes, *, source_url: str = "",
         }
         chunks = [asdict(chunk) for chunk in extracted.chunks]
         try:
-            vectors = embed_texts([chunk["text"] for chunk in chunks])
+            vectors = _embed_texts([chunk["text"] for chunk in chunks])
             for chunk, vector in zip(chunks, vectors):
                 chunk["embedding"] = vector
-            record["embedding_model"] = __import__("os").getenv("OLLAMA_EMBED_MODEL", "nomic-embed-text")
+            record["embedding_model"] = _embedding_model()
         except Exception:
             record["embedding_model"] = "lexical-fallback"
         storage._write(folder / "index.json", {"chunks": chunks})
@@ -106,8 +117,10 @@ def search(query: str, *, category: str = "", limit: int = 12) -> list[dict]:
     terms = list(dict.fromkeys(_terms(query)))[:12]
     matches = []
     query_vector = None
+    query_model = None
     try:
-        query_vector = embed_texts([query])[0]
+        query_vector = _embed_texts([query], query=True)[0]
+        query_model = _embedding_model()
     except Exception:
         pass
     for record in list_documents(category):
@@ -118,7 +131,8 @@ def search(query: str, *, category: str = "", limit: int = 12) -> list[dict]:
             score = sum(corpus.count(term) for term in terms)
             vector = chunk.get("embedding")
             semantic = 0.0
-            if query_vector and vector and len(query_vector) == len(vector):
+            if (query_vector and vector and record.get("embedding_model") == query_model
+                    and len(query_vector) == len(vector)):
                 dot = sum(a * b for a, b in zip(query_vector, vector))
                 norm_a = sum(a * a for a in query_vector) ** 0.5
                 norm_b = sum(b * b for b in vector) ** 0.5

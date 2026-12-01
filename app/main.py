@@ -1,24 +1,28 @@
 """Single-instance local API with durable case metadata and reports."""
 import asyncio
-import base64
-import hmac
 from datetime import datetime, timezone
 import json
 import logging
 import os
+import shutil
+import tempfile
+import zipfile
 from pathlib import Path
+from functools import lru_cache
 from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from .ingestion import MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, SUPPORTED_EXTENSIONS
 from .llm import DEFAULT_MODEL, PRIMARY_PROVIDER, tags
 from .pipeline import process_files
 from .report import create_report
-from . import storage, library
+from . import storage, library, intelligence
+from .calculations import Calculation, calculate
 
 BASE = Path(__file__).parent
 app = FastAPI(title="LexIA Local", docs_url=None, redoc_url=None)
@@ -30,27 +34,66 @@ TEMP.mkdir(parents=True, exist_ok=True)
 SEM = asyncio.Semaphore(1)  # evitar processamento simultâneo disputando VRAM
 
 
+@lru_cache(maxsize=1)
+def _intelligence_ready():
+    intelligence.init_db()
+    return True
+
+
+class IntelligenceQuery(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    document_ids: list[str] = Field(default_factory=list, max_length=500)
+    model: str = Field(default=DEFAULT_MODEL, max_length=100)
+    conversation_id: str | None = Field(default=None, pattern=r"^[a-f0-9-]{36}$")
+
+
+class ActiveConversation(BaseModel):
+    conversation_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
+
+
+def _document_fingerprint(case_id: str) -> list[list[str]]:
+    return sorted([[item["id"], item["sha256"]] for item in intelligence.list_documents(case_id)])
+
+
+def _approved(case_id: str) -> bool:
+    case = _case_or_404(case_id)
+    return bool(case.get("approved_documents")) and case["approved_documents"] == _document_fingerprint(case_id)
+
+
+def _intelligence_failure(exc: Exception):
+    logger.exception("Document intelligence operation failed")
+    if isinstance(exc, ValueError):
+        if "Caso inexistente" in str(exc):
+            raise HTTPException(404, "Caso inexistente") from exc
+        if "não conseguiu sintetizar os documentos" in str(exc).lower():
+            raise HTTPException(503, _user_error(exc)) from exc
+        if "modelo de busca" in str(exc).lower():
+            raise HTTPException(409, "A configuração de busca deste caso mudou. Restaure a configuração anterior ou crie outro caso.") from exc
+        if "documentos" in str(exc).lower() or "Pergunta inválida" in str(exc):
+            raise HTTPException(400, "Verifique a pergunta e os documentos selecionados.") from exc
+    message = _user_error(exc)
+    if message.startswith("Não foi possível concluir esta operação"):
+        message = "A consulta documental está indisponível. Verifique os serviços e tente novamente."
+    raise HTTPException(503, message) from exc
+
+
 def _cleanup():
     pass  # retenção explícita por caso; operador administra o volume persistido
 
 
 @app.middleware("http")
-async def authenticate(request: Request, call_next):
-    token = os.getenv("LEXIA_API_TOKEN", "")
-    if not token:
-        if request.client and request.client.host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
-            return JSONResponse({"detail": "Configure LEXIA_API_TOKEN para acesso remoto"}, status_code=403)
-    else:
-        header = request.headers.get("authorization", "")
-        try:
-            scheme, encoded = header.split(" ", 1)
-            userpass = base64.b64decode(encoded, validate=True).decode()
-            provided = userpass.split(":", 1)[1]
-        except (ValueError, UnicodeError, IndexError):
-            provided, scheme = "", ""
-        if scheme.lower() != "basic" or not hmac.compare_digest(provided, token):
-            return JSONResponse({"detail": "Autenticação necessária"}, status_code=401,
-                                headers={"WWW-Authenticate": 'Basic realm="LexIA"'})
+async def local_only(request: Request, call_next):
+    # No browser login. The service remains private to the host computer.
+    from urllib.parse import urlsplit
+    host = urlsplit("http://" + request.headers.get("host", "")).hostname
+    if host not in {"127.0.0.1", "::1", "localhost", "testserver"}:
+        return JSONResponse({"detail": "Acesso permitido apenas neste computador"}, status_code=403)
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        origin = request.headers.get("origin")
+        if origin:
+            parsed = urlsplit(origin)
+            if parsed.hostname not in {"127.0.0.1", "localhost", "::1"} or parsed.scheme not in {"http", "https"}:
+                return JSONResponse({"detail": "Origem não permitida"}, status_code=403)
     return await call_next(request)
 
 
@@ -67,6 +110,8 @@ def _user_error(exc: Exception) -> str:
         return "A análise demorou mais que o esperado. Tente novamente em alguns instantes."
     if "extração não foi concluída pelo modelo" in message or "modelo retornou json incompatível" in message or "resposta inválida" in message:
         return "O modelo de análise não conseguiu interpretar os trechos. Verifique o modelo/provedor configurado e tente novamente."
+    if "não conseguiu sintetizar os documentos" in message:
+        return "O modelo leu os trechos, mas não conseguiu gerar uma análise verificável. Tente outro modelo ou reformule o pedido."
     if "nenhuma evidência" in message or "citação literal verificável" in message:
         return "O arquivo foi lido, mas o modelo não produziu citações que pudessem ser confirmadas no texto. Tente novamente ou selecione outro modelo."
     if "ocr" in message or "texto legível" in message:
@@ -92,6 +137,95 @@ async def create_case(name: str = Form(...)):
         return storage.new_case(name)
     except ValueError as exc:
         raise HTTPException(400, "Informe um nome válido para o caso.") from exc
+
+
+def _case_or_404(case_id: str):
+    try:
+        record = storage.get_case(case_id)
+    except ValueError:
+        record = None
+    if not record:
+        raise HTTPException(404, "Caso inexistente")
+    return record
+
+
+@app.get("/api/cases/{case_id}/export")
+async def export_case(case_id: str):
+    record = _case_or_404(case_id)
+    await asyncio.to_thread(_intelligence_ready)
+    archive = await asyncio.to_thread(_build_case_archive, case_id, record)
+    def stream():
+        try:
+            with archive.open("rb") as source:
+                while chunk := source.read(1024 * 1024):
+                    yield chunk
+        finally:
+            archive.unlink(missing_ok=True)
+    return StreamingResponse(stream(), media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="caso-{case_id}.zip"',
+        "Cache-Control": "no-store"})
+
+
+def _build_case_archive(case_id: str, record: dict) -> Path:
+    from .intelligence import _connect
+    with _connect() as conn:
+        documents = conn.execute("SELECT * FROM intelligence_documents WHERE case_id=%s", (case_id,)).fetchall()
+        answers = conn.execute("SELECT * FROM intelligence_answers WHERE case_id=%s", (case_id,)).fetchall()
+        chunks = conn.execute("SELECT id, document_id, case_id, location, content, embedding::text AS embedding FROM intelligence_chunks WHERE case_id=%s", (case_id,)).fetchall()
+    handle, name = tempfile.mkstemp(suffix=".zip")
+    os.close(handle)
+    archive = Path(name)
+    try:
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as output:
+            def add_json(path, value):
+                output.writestr(path, json.dumps(value, ensure_ascii=False, indent=2, default=str))
+            add_json("caso.json", record)
+            add_json("documentos.json", documents)
+            add_json("trechos.json", chunks)
+            add_json("respostas.json", answers)
+            for jid in record.get("jobs", []):
+                job = storage.get_job(jid)
+                if job and job.get("case_id") == case_id:
+                    add_json(f"analises/{jid}/analise.json", job)
+                    folder = TEMP / jid
+                    for file in folder.rglob("*"):
+                        if file.is_file():
+                            output.write(file, f"analises/{jid}/{file.relative_to(folder).as_posix()}")
+            folder = intelligence.DATA_ROOT / case_id
+            if folder.exists():
+                for file in folder.rglob("*"):
+                    if file.is_file():
+                        output.write(file, f"arquivos/{file.relative_to(folder).as_posix()}")
+        return archive
+    except Exception:
+        archive.unlink(missing_ok=True)
+        raise
+
+
+@app.delete("/api/cases/{case_id}")
+async def delete_case(case_id: str):
+    record = _case_or_404(case_id)
+    if any(JOBS.get(jid, {}).get("status") in {"queued", "processing"} for jid in record.get("jobs", [])):
+        raise HTTPException(409, "Aguarde a análise em andamento antes de excluir o caso.")
+    await asyncio.to_thread(_intelligence_ready)
+    await asyncio.to_thread(_delete_case_data, case_id, record)
+    return {"deleted": True}
+
+
+def _delete_case_data(case_id: str, record: dict):
+    from .intelligence import _connect
+    with _connect() as conn:
+        conn.execute("DELETE FROM intelligence_chunks WHERE case_id=%s", (case_id,))
+        conn.execute("DELETE FROM intelligence_documents WHERE case_id=%s", (case_id,))
+        conn.execute("DELETE FROM intelligence_answers WHERE case_id=%s", (case_id,))
+    shutil.rmtree(intelligence.DATA_ROOT / case_id, ignore_errors=False) if (intelligence.DATA_ROOT / case_id).exists() else None
+    for jid in record.get("jobs", []):
+        job = storage.get_job(jid)
+        if job and job.get("case_id") == case_id:
+            shutil.rmtree(TEMP / jid, ignore_errors=False) if (TEMP / jid).exists() else None
+            (storage.ROOT / "jobs" / f"{jid}.json").unlink(missing_ok=True)
+            JOBS.pop(jid, None)
+    (storage.ROOT / "cases" / f"{case_id}.json").unlink()
 
 
 @app.post("/api/cases/{case_id}/notes")
@@ -141,6 +275,208 @@ async def legal_sources():
                 {"category": "jurisprudencia", "name": "STF — jurisprudência", "url": "https://portal.stf.jus.br/jurisprudencia/", "territory": "Brasil"},
                 {"category": "jurisprudencia", "name": "STJ — jurisprudência", "url": "https://scon.stj.jus.br/SCON/", "territory": "Brasil"},
             ]}
+
+
+@app.get("/api/cases/{case_id}/documents")
+async def case_documents(case_id: str):
+    try:
+        await asyncio.to_thread(_intelligence_ready)
+        return {"documents": await asyncio.to_thread(intelligence.list_documents, case_id)}
+    except Exception as exc:
+        _intelligence_failure(exc)
+
+
+@app.post("/api/cases/{case_id}/documents")
+async def upload_case_documents(case_id: str, files: list[UploadFile] = File(...),
+                                enable_ocr: bool = Form(True)):
+    if not 1 <= len(files) <= MAX_FILES:
+        raise HTTPException(400, f"Envie de 1 a {MAX_FILES} arquivos.")
+    total, uploads = 0, []
+    for file in files:
+        name = file.filename or ""
+        if Path(name).suffix.lower() not in SUPPORTED_EXTENSIONS:
+            raise HTTPException(400, "Um dos arquivos tem formato não suportado.")
+        data = await file.read(MAX_FILE_BYTES + 1)
+        await file.close()
+        total += len(data)
+        if len(data) > MAX_FILE_BYTES or total > MAX_TOTAL_BYTES:
+            raise HTTPException(413, "Limite: 30 MB por arquivo e 120 MB por envio.")
+        uploads.append((name, data))
+    try:
+        await asyncio.to_thread(_intelligence_ready)
+        if not storage.get_case(case_id):
+            raise ValueError("Caso inexistente")
+        records, failures = [], []
+        for name, data in uploads:
+            try:
+                records.append(await asyncio.to_thread(intelligence.add_document, case_id, name, data,
+                                                       enable_ocr=enable_ocr))
+            except ValueError as exc:
+                if "modelo de busca" in str(exc).lower():
+                    raise
+                logger.warning("Document rejected case_id=%s filename=%s reason=%s", case_id, name, exc)
+                failures.append({"name": name, "message": "Não foi possível ler ou indexar este arquivo."})
+        return {"documents": records, "failures": failures}
+    except Exception as exc:
+        _intelligence_failure(exc)
+
+
+@app.get("/api/cases/{case_id}/review")
+async def review_case(case_id: str):
+    _case_or_404(case_id)
+    await asyncio.to_thread(_intelligence_ready)
+    from .chronology import timeline
+    return {"approved": await asyncio.to_thread(_approved, case_id),
+            "timeline": await asyncio.to_thread(timeline, case_id)}
+
+
+@app.post("/api/cases/{case_id}/review/approve")
+async def approve_case(case_id: str):
+    case = _case_or_404(case_id)
+    await asyncio.to_thread(_intelligence_ready)
+    fingerprint = await asyncio.to_thread(_document_fingerprint, case_id)
+    if not fingerprint:
+        raise HTTPException(400, "Adicione documentos antes de confirmar.")
+    case["approved_documents"] = fingerprint
+    case["approved_at"] = datetime.now(timezone.utc).isoformat()
+    storage.save_case(case)
+    return {"approved": True, "documents": len(fingerprint)}
+
+
+@app.post("/api/cases/{case_id}/calculate")
+async def calculate_case(case_id: str, payload: Calculation):
+    _case_or_404(case_id)
+    if not await asyncio.to_thread(_approved, case_id):
+        raise HTTPException(409, "Confira e confirme os documentos antes de calcular.")
+    try:
+        return calculate(payload)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/cases/{case_id}/analyze")
+async def analyze_case(case_id: str, payload: IntelligenceQuery):
+    _case_or_404(case_id)
+    await asyncio.to_thread(_intelligence_ready)
+    if not await asyncio.to_thread(_approved, case_id):
+        raise HTTPException(409, "Confira e confirme os documentos antes da análise.")
+    from .agents import workflow
+    try:
+        async with SEM:
+            return await asyncio.to_thread(workflow.invoke, {"case_id": case_id,
+                "question": payload.question, "model": payload.model,
+                "document_ids": payload.document_ids})
+    except Exception as exc:
+        _intelligence_failure(exc)
+
+
+@app.get("/api/cases/{case_id}/documents/{document_id}/download")
+async def download_case_document(case_id: str, document_id: str):
+    try:
+        await asyncio.to_thread(_intelligence_ready)
+        record = await asyncio.to_thread(intelligence.get_document, case_id, document_id)
+    except Exception as exc:
+        _intelligence_failure(exc)
+    if not record:
+        raise HTTPException(404, "Documento inexistente")
+    path = intelligence.DATA_ROOT / case_id / document_id / ("original" + Path(record["name"]).suffix.lower())
+    return FileResponse(path, filename=record["name"])
+
+
+@app.delete("/api/cases/{case_id}/documents/{document_id}")
+async def delete_case_document(case_id: str, document_id: str):
+    try:
+        await asyncio.to_thread(_intelligence_ready)
+        deleted = await asyncio.to_thread(intelligence.delete_document, case_id, document_id)
+    except Exception as exc:
+        _intelligence_failure(exc)
+    if not deleted:
+        raise HTTPException(404, "Documento inexistente")
+    return {"deleted": True}
+
+
+async def _ask_documents(case_id: str, payload: IntelligenceQuery, compare: bool):
+    if not payload.model or not all(c.isalnum() or c in "-_.:/" for c in payload.model):
+        raise HTTPException(400, "Modelo inválido")
+    await asyncio.to_thread(_intelligence_ready)
+    if not await asyncio.to_thread(_approved, case_id):
+        raise HTTPException(409, "Confira e confirme os documentos antes da análise.")
+    try:
+        async with SEM:
+            return await asyncio.to_thread(intelligence.answer, case_id, payload.question,
+                                           payload.document_ids, compare=compare, model=payload.model,
+                                           conversation_id=payload.conversation_id)
+    except Exception as exc:
+        _intelligence_failure(exc)
+
+
+@app.post("/api/cases/{case_id}/ask")
+async def ask_case_documents(case_id: str, payload: IntelligenceQuery):
+    return await _ask_documents(case_id, payload, False)
+
+
+@app.post("/api/cases/{case_id}/compare")
+async def compare_case_documents(case_id: str, payload: IntelligenceQuery):
+    return await _ask_documents(case_id, payload, True)
+
+
+@app.get("/api/cases/{case_id}/answers/{answer_id}/report")
+async def download_answer_report(case_id: str, answer_id: str):
+    try:
+        await asyncio.to_thread(_intelligence_ready)
+        path = await asyncio.to_thread(intelligence.report, case_id, answer_id)
+    except Exception as exc:
+        _intelligence_failure(exc)
+    if not path:
+        raise HTTPException(404, "Relatório inexistente")
+    return FileResponse(path, filename="relatorio_documental.docx")
+
+
+@app.get("/api/cases/{case_id}/answers")
+async def case_answers(case_id: str, conversation_id: str | None = None):
+    if conversation_id and (len(conversation_id) != 36 or not all(char in "0123456789abcdef-" for char in conversation_id)):
+        raise HTTPException(400, "Conversa inválida")
+    try:
+        await asyncio.to_thread(_intelligence_ready)
+        if not storage.get_case(case_id):
+            raise ValueError("Caso inexistente")
+        return {"answers": await asyncio.to_thread(intelligence.list_answers, case_id, conversation_id)}
+    except Exception as exc:
+        _intelligence_failure(exc)
+
+
+@app.get("/api/cases/{case_id}/conversation")
+async def get_active_conversation(case_id: str):
+    record = _case_or_404(case_id)
+    conversation_id = record.get("active_conversation_id")
+    if not conversation_id:
+        await asyncio.to_thread(_intelligence_ready)
+        recent = await asyncio.to_thread(intelligence.list_answers, case_id)
+        conversation_id = next((item["conversation_id"] for item in recent if item.get("conversation_id")), None)
+        if conversation_id:
+            record["active_conversation_id"] = conversation_id
+            storage.save_case(record)
+    return {"conversation_id": conversation_id}
+
+
+@app.put("/api/cases/{case_id}/conversation")
+async def set_active_conversation(case_id: str, payload: ActiveConversation):
+    record = _case_or_404(case_id)
+    record["active_conversation_id"] = payload.conversation_id
+    storage.save_case(record)
+    return {"conversation_id": payload.conversation_id}
+
+
+@app.get("/api/cases/{case_id}/answers/{answer_id}")
+async def case_answer(case_id: str, answer_id: str):
+    try:
+        await asyncio.to_thread(_intelligence_ready)
+        result = await asyncio.to_thread(intelligence.get_answer, case_id, answer_id)
+    except Exception as exc:
+        _intelligence_failure(exc)
+    if not result:
+        raise HTTPException(404, "Resposta inexistente")
+    return result
 
 
 @app.get("/api/library")
@@ -209,6 +545,9 @@ async def download_library_document(category: str, document_id: str):
     return FileResponse(original, filename=record["name"])
 
 
+@app.get("/biblioteca")
+@app.get("/assistente")
+@app.get("/documentos")
 @app.get("/")
 async def index():
     return FileResponse(BASE / "static" / "index.html")
@@ -246,6 +585,8 @@ async def create_job(files: list[UploadFile] = File(...),
                      model: str = Form(DEFAULT_MODEL),
                      enable_ocr: bool = Form(False), case_id: str = Form("")):
     _cleanup()
+    if case_id:
+        raise HTTPException(409, "Adicione os arquivos ao caso, confira as informações e inicie a análise no assistente.")
     if not 1 <= len(files) <= MAX_FILES:
         raise HTTPException(400, f"Envie de 1 a {MAX_FILES} arquivos.")
     if not model.strip() or len(model) > 100 or not all(c.isalnum() or c in "-_.:/" for c in model):
@@ -295,6 +636,12 @@ async def create_job(files: list[UploadFile] = File(...),
         "error": None,
     }
     storage.save_job(JOBS[jid])
+    if case_id:
+        originals = TEMP / jid / "originais"
+        originals.mkdir(parents=True, exist_ok=True)
+        for index, (filename, contents) in enumerate(uploads, 1):
+            safe_name = Path(filename.replace("\\", "/")).name
+            (originals / f"{index:02d}_{safe_name}").write_bytes(contents)
     if case_id:
         case["jobs"].append(jid)
         storage.save_case(case)

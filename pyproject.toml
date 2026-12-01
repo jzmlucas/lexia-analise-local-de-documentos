@@ -1,6 +1,6 @@
 [project]
 name = "lexia-local"
-version = "0.1.0"
+version = "0.2.0a1"
 description = "MVP de triagem jurídica documental com Ollama local e relatório auditável."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -15,6 +15,11 @@ dependencies = [
   "pytesseract>=0.3.10,<1.0",
   "Pillow>=10.0,<13.0",
   "openpyxl>=3.1,<4.0",
+  "psycopg[binary]>=3.2,<4.0",
+  "langchain-text-splitters>=0.3,<2.0",
+  "langchain>=1.0,<2.0",
+  "langgraph>=1.0,<2.0",
+  "faster-whisper>=1.1,<2.0",
 ]
 
 [dependency-groups]

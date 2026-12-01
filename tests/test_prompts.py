@@ -7,6 +7,8 @@ def test_master_and_strategy_are_loaded():
     assert "Estratégia de leitura:" in prompts.SYNTHESIS_SYSTEM
     assert "{source_id}" in prompts.EXTRACTION_USER
     assert "{evidence_block}" in prompts.SYNTHESIS_USER
+    assert "Você é a LexIA" in prompts.ASSISTANT_SYSTEM
+    assert "histórico da conversa" in prompts.ASSISTANT_SYSTEM
 
 
 def test_missing_prompt_block_fails_clearly():

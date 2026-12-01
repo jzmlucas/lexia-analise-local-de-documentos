@@ -214,6 +214,7 @@ def _cloud_request(system: str, user: str, schema: type[BaseModel], provider: st
                    if provider == "anthropic" else
                    {"model": model, "temperature": 0, "messages": [
                        {"role": "system", "content": cloud_system}, {"role": "user", "content": user}]})
+        last_error = "resposta estruturada inválida"
         for attempt in range(2):
             response = client.post(url, headers=headers, json=payload)
             if response.status_code == 429 and attempt == 0:
@@ -226,8 +227,22 @@ def _cloud_request(system: str, user: str, schema: type[BaseModel], provider: st
                 content = "".join(x.get("text", "") for x in response.json().get("content", []))
             else:
                 content = response.json()["choices"][0]["message"]["content"]
-            break
-    return schema.model_validate(_parse_json(content))
+            try:
+                return schema.model_validate(_parse_json(content))
+            except (ValueError, TypeError, ValidationError) as exc:
+                last_error = str(exc).splitlines()[0][:180] if str(exc) else type(exc).__name__
+                if attempt == 0:
+                    payload["messages"].extend([
+                        {"role": "assistant", "content": str(content or "")[:2000]},
+                        {"role": "user", "content": (
+                            "A resposta anterior não respeitou o esquema JSON ou foi truncada. "
+                            "Gere novamente, de forma mais concisa, usando apenas JSON válido "
+                            "compatível com o esquema indicado."
+                        )},
+                    ])
+    raise LLMError(
+        f"{provider.capitalize()} não retornou JSON estruturado válido após repetição ({last_error})."
+    )
 
 
 def _request_ollama(model: str, system: str, user: str, schema: type[BaseModel]):

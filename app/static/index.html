@@ -3,86 +3,67 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>LexIA · Análise Jurídica Local</title>
+  <meta name="theme-color" content="#f4f6f9">
+  <meta name="description" content="Espaço privado de inteligência documental e pesquisa jurídica.">
+  <title>LexIA · Inteligência documental</title>
   <link href="/static/style.css" rel="stylesheet">
+  <link href="/static/redesign.css" rel="stylesheet">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-icon">§</span><span>Lex<span class="accent">IA</span><small>LOCAL</small></span></div>
-    <div class="tag"><span class="indicator"></span>Processamento em ambiente local</div>
+    <a class="brand" href="/" aria-label="LexIA, início">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M16 4v24M9 8h14M11 8 6 19h10L11 8Zm10 0-5 11h10L21 8ZM7 24c2 2 6 2 8 0m3 0c2 2 6 2 8 0M11 28h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <span class="brand-name">lex<span>ia</span><small>INTELIGÊNCIA DOCUMENTAL</small></span>
+    </a>
+    <nav class="topnav" aria-label="Navegação principal"><a href="/documentos" data-route="documentos">Documentos</a><a href="/assistente" data-route="assistente">Assistente</a><a href="/biblioteca" data-route="biblioteca">Biblioteca</a></nav>
+    <div class="topbar-right"><span class="connection"><i></i><span id="ollamaStatus">Conectando ao provedor</span></span></div>
   </header>
-  <main>
-    <section class="layout">
-      <div class="panel intake-panel">
-        <div class="intake-heading"><div><p class="intake-kicker">Preparar análise</p><h2>Envie os autos</h2><p>Reúna as peças de um caso para examinar fatos e evidências em conjunto.</p></div><span class="intake-mark" aria-hidden="true">§</span></div>
-        <div class="intake-step"><div class="step-head"><span class="step-number">1</span><label for="caseSelect">Escolha o caso</label></div><select id="caseSelect"><option value="">Análise avulsa</option></select><div class="case-create"><input id="caseName" type="text" placeholder="Nome de um novo caso" maxlength="150" aria-label="Nome de um novo caso"><button id="createCase" type="button">Criar caso</button></div></div>
-        <div class="intake-step"><div class="step-head"><span class="step-number">2</span><span>Adicione os documentos</span></div>
-        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Selecionar documentos">
-          <span class="upload-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 16V3m0 0L7 8m5-5 5 5M4 15v3a3 3 0 003 3h10a3 3 0 003-3v-3"/></svg></span>
-          <strong>Arraste os arquivos para cá</strong>
-          <span>ou <u>selecione no computador</u></span>
-          <input type="file" id="fileInput" accept=".pdf,.docx,.xlsx,.csv,.png,.jpg,.jpeg,.tif,.tiff,.txt,.md" multiple hidden>
+
+  <main class="workspace">
+    <aside class="rail" aria-label="Áreas de trabalho">
+      <button class="rail-item is-active" type="button" title="Espaço de trabalho" aria-label="Espaço de trabalho"><svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="7" height="7" rx="1.5"/><rect x="13.5" y="4" width="7" height="7" rx="1.5"/><rect x="3.5" y="14" width="7" height="7" rx="1.5"/><rect x="13.5" y="14" width="7" height="7" rx="1.5"/></svg></button>
+      <button class="rail-item" type="button" title="Biblioteca" aria-label="Biblioteca" onclick="document.getElementById('libraryTitle').scrollIntoView({behavior:'smooth'})"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21V5.5Zm0 0V21m4-14h8m-8 4h8"/></svg></button>
+      <span class="rail-spacer"></span><span class="rail-bottom" title="Ambiente local"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg></span>
+    </aside>
+
+    <section id="documentos" class="document-column" aria-labelledby="pageTitle">
+      <div class="column-heading"><div><h1 id="pageTitle">Espaço de trabalho</h1><p>Seus documentos, organizados para análise.</p></div><button id="createCase" class="button button-outline button-compact" type="button"><svg viewBox="0 0 24 24"><path d="M12 5v14m-7-7h14"/></svg><span>Novo caso</span></button></div>
+
+      <div class="case-picker"><div class="field-label">CASO ATUAL</div><select id="caseSelect" aria-label="Selecionar caso"><option value="">Análise avulsa</option></select><div class="case-actions"><a id="exportCase" class="button button-outline button-compact" href="#" download aria-disabled="true">Baixar caso completo</a><button id="deleteCase" class="button button-outline button-compact" type="button" disabled>Excluir caso</button></div><p id="caseActionMessage" role="status" aria-live="polite"></p><div class="case-create"><input id="caseName" type="text" placeholder="Nome do novo caso" maxlength="150" aria-label="Nome do novo caso"><button id="saveCase" type="button" aria-label="Criar caso"><svg viewBox="0 0 24 24"><path d="M12 5v14m-7-7h14"/></svg></button></div></div>
+
+      <section class="upload-section" aria-labelledby="matterTitle">
+        <div class="section-heading"><div><h2 id="matterTitle">Documentos do caso</h2><p>Todos os arquivos adicionados ficam disponíveis para cada pedido ao assistente.</p></div><button id="matterPicker" class="icon-button" type="button" title="Selecionar arquivos" aria-label="Selecionar documentos"><svg viewBox="0 0 24 24"><path d="M12 5v14m-7-7h14"/></svg></button></div>
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Adicionar documentos ao caso">
+          <span class="upload-symbol"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg></span>
+          <strong>Arraste e solte seus documentos para enviar</strong><span>Seus arquivos ficam no caso selecionado e podem ser consultados pelo assistente.</span><span class="pick-file-button">Selecionar arquivos</span>
+          <input type="file" id="fileInput" accept=".pdf,.docx,.pptx,.xlsx,.csv,.tsv,.txt,.md,.log,.yaml,.yml,.toml,.ini,.sql,.json,.xml,.html,.htm,.eml,.rtf,.png,.jpg,.jpeg,.tif,.tiff,.mp3,.wav,.m4a,.ogg,.flac,.webm" multiple hidden>
         </div>
-        <div class="upload-meta"><span>PDF, Word, planilhas, imagens e texto</span><span>40 arquivos · 30 MB cada</span></div>
-        <div id="fileList" class="files" aria-live="polite"></div></div>
-        <div class="intake-step"><div class="step-head"><span class="step-number">3</span><label for="model">Configure a leitura</label></div>
-        <div class="settings">
-          <div class="model-line"><select id="model"></select><button id="refreshModels" type="button" title="Atualizar modelos locais">↻</button></div>
-          <div class="checkline"><label><input id="ocr" type="checkbox"> Ler imagens e PDFs digitalizados com OCR</label><span class="help" title="Usa Tesseract local com português e inglês">ⓘ</span></div>
-          <div id="ollamaStatus" class="status">Verificando provedor de IA…</div>
-        </div></div>
-        <button id="startBtn" class="primary" disabled>Iniciar análise jurídica <span>→</span></button>
-        <p class="note">O provedor é definido no arquivo .env. Quando um serviço em nuvem é usado, trechos documentais são enviados a ele.</p>
-      </div>
-      <div class="panel result-panel">
-        <div class="section-title"><div><span class="count">02</span><h2>Relatório de inteligência</h2></div><span class="muted">Com fontes auditáveis</span></div>
-        <div id="empty" class="empty">
-          <div class="rings">✧</div>
-          <h3>Pronto para analisar seus documentos</h3>
-          <p>O resultado mostrará evidências, datas, pedidos, provas, decisões, riscos e questões que precisam de revisão humana.</p>
-          <div class="features"><span>✓ Citações verificadas</span><span>✓ Cronologia</span><span>✓ Anexo completo</span><span>✓ Arquivo Word</span></div>
-        </div>
-        <div id="progressPanel" class="hidden" aria-live="polite">
-          <div class="overline">PROCESSANDO</div>
-          <h3 id="progressText">Iniciando…</h3>
-          <div class="progress-track"><div id="progressFill"></div></div>
-          <p id="progressPercent" class="muted">0%</p>
-          <p class="note">Modelos locais podem levar vários minutos por trecho. Mantenha esta aba aberta.</p>
-        </div>
-        <div id="result" class="hidden">
-          <div class="success"><span>✓</span><div><strong>Relatório gerado</strong><p>Confira os avisos e valide os trechos nos documentos de origem.</p></div></div>
-          <div class="metrics"><div><b id="numFiles">0</b><span>Arquivos</span></div><div><b id="numChunks">0</b><span>Trechos analisados</span></div><div><b id="numEvidence">0</b><span>Evidências verificadas</span></div></div>
-          <div id="warnings"></div>
-          <div id="sections"></div>
-          <details id="evidenceInventory" class="section-preview evidence-inventory hidden" open>
-            <summary id="evidenceInventorySummary">Inventário completo de evidências</summary>
-            <ul id="evidenceInventoryList"></ul>
-          </details>
-          <div class="download"><a id="wordLink" href="#" class="primary">Baixar relatório Word ↓</a><a id="jsonLink" href="#" class="secondary">Baixar trilha de auditoria JSON</a></div>
-        </div>
-        <div id="error" class="error hidden"></div>
-      </div>
+        <div class="upload-foot"><span>PDF, Word, PowerPoint, Excel, e-mail, tabelas, textos e imagens</span><span>Até 30 MB por arquivo</span></div>
+        <div id="fileList" class="pending-files" aria-live="polite"></div>
+        <div class="upload-controls"><label class="check-control"><input id="intelOcr" type="checkbox" checked><span class="checkmark"></span><span>Ler documentos digitalizados</span></label><button id="intelUpload" class="button button-primary button-wide" type="button" disabled>Adicionar ao caso <svg viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></div>
+        <p id="intelMessage" class="inline-message" role="status" aria-live="polite">Escolha um caso para começar.</p>
+      </section>
+
+      <section class="matter-list-section" aria-labelledby="matterListTitle"><div class="section-heading compact-heading"><div><h2 id="matterListTitle">Arquivos no caso</h2></div><span id="matterCount" class="item-count">0</span></div><div id="intelDocuments" class="matter-list"><p class="list-empty">Selecione ou crie um caso para ver seus arquivos.</p></div><h2>Linha do tempo para conferência</h2><div id="reviewTimeline" class="matter-list"></div><button id="approveCase" type="button" class="button button-primary button-wide">Confirmar informações e analisar</button><p id="reviewStatus" role="status"></p></section>
+      <section id="calculos" class="upload-section" aria-labelledby="calcTitle"><h2 id="calcTitle">Conferência de valores</h2><p>Informe um valor por linha e confira as fontes antes de usar o resultado.</p><label for="calcValues">Valores</label><textarea id="calcValues" rows="3" placeholder="1.234,50&#10;200,00"></textarea><label for="calcOperation">Operação</label><select id="calcOperation"><option value="sum">Soma</option><option value="difference">Diferença</option><option value="percentage">Porcentagem</option><option value="simple_interest">Juros simples</option><option value="compound_interest">Juros compostos</option></select><label for="calcRate">Taxa % por período</label><input id="calcRate" type="text" inputmode="decimal" placeholder="Ex.: 1,5"><label for="calcPeriods">Número de períodos</label><input id="calcPeriods" type="number" min="0" max="1200" value="1"><button id="calcRun" type="button" class="button button-outline button-wide">Calcular</button><p id="calcResult" role="status"></p><div id="calcChart" aria-label="Gráfico comparativo dos valores"></div></section>
+      <details class="settings-disclosure"><summary>Configurações de análise</summary><div class="settings"><div class="model-line"><select id="model" aria-label="Modelo de análise"></select><button id="refreshModels" type="button" title="Atualizar modelos">↻</button></div></div><p class="privacy-note">O provedor é definido pelo responsável do ambiente. Se usar um serviço em nuvem, os trechos serão enviados a ele.</p></details>
     </section>
-    <section class="library-panel" aria-labelledby="libraryTitle">
-      <div class="library-head"><div><p class="intake-kicker">Acervo de referência</p><h2 id="libraryTitle">Biblioteca jurídica</h2><p>Adicione materiais para consulta nas próximas análises. Eles ficam separados dos autos do caso.</p></div><button id="libraryToggle" type="button" aria-expanded="false" aria-controls="libraryBody">Adicionar documentos</button></div>
-      <div id="libraryBody" class="library-body hidden">
-        <div class="library-form">
-          <label>Categoria<select id="libraryCategory"><option value="legislacao">Legislação</option><option value="jurisprudencia">Jurisprudência</option><option value="doutrina">Doutrina</option><option value="modelos">Modelos e peças</option><option value="outros">Outras referências</option></select></label>
-          <label>Fonte oficial ou origem (opcional)<input id="librarySource" type="url" placeholder="https://..." maxlength="500"></label>
-          <label>Território (opcional)<input id="libraryTerritory" type="text" placeholder="Brasil, SP, município..." maxlength="120"></label>
-          <label>Vigência informada (opcional)<input id="libraryEffective" type="text" placeholder="Conferir na fonte oficial" maxlength="80"></label>
-          <label class="library-file-label" for="libraryFiles">Escolher documentos <span>PDF, Word, planilhas, imagens ou texto</span></label>
-          <input id="libraryFiles" type="file" accept=".pdf,.docx,.xlsx,.csv,.png,.jpg,.jpeg,.tif,.tiff,.txt,.md" multiple>
-          <button id="libraryUpload" type="button">Adicionar à biblioteca</button>
-        </div>
-        <p id="libraryMessage" role="status" aria-live="polite"></p>
-        <div class="library-search"><input id="libraryQuery" type="search" placeholder="Buscar nos documentos de referência" aria-label="Buscar na biblioteca"><button id="librarySearch" type="button">Buscar</button></div>
-        <div id="libraryResults"></div>
-        <h3>Documentos da biblioteca</h3><div id="libraryList"></div>
-        <p class="note">O texto é recuperado por termos e pode entrar como referência no relatório. Confira autoria, redação, território e vigência antes de usar.</p>
+
+    <section id="assistente" class="conversation-column" aria-labelledby="chatTitle">
+      <div class="chat-header"><div class="assistant-identity"><span class="assistant-mark"><svg viewBox="0 0 32 32" fill="none"><path d="M16 4v24M9 8h14M11 8 6 19h10L11 8Zm10 0-5 11h10L21 8ZM7 24c2 2 6 2 8 0m3 0c2 2 6 2 8 0M11 28h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><h2 id="chatTitle">Assistente LexIA</h2><p id="intelCaseHint">Selecione um caso para conversar sobre os documentos</p></div></div><button id="newConversation" class="icon-button" type="button" title="Nova conversa" aria-label="Nova conversa"><svg viewBox="0 0 24 24"><path d="M12 5v14m-7-7h14"/></svg></button></div>
+
+      <div id="chatStream" class="chat-stream" aria-live="polite">
+        <div id="empty" class="welcome-state"><span class="welcome-mark"><svg viewBox="0 0 32 32" fill="none"><path d="M16 4v24M9 8h14M11 8 6 19h10L11 8Zm10 0-5 11h10L21 8ZM7 24c2 2 6 2 8 0m3 0c2 2 6 2 8 0M11 28h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><h3>Uma leitura mais clara começa aqui.</h3><p>Adicione documentos a um caso e pergunte sobre cláusulas, prazos, valores ou diferenças. As respostas apontam para o trecho de origem.</p><div class="suggestion-list"><button type="button" class="suggestion" data-question="Resuma os principais pontos dos documentos."><span>Resuma os principais pontos</span><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button><button type="button" class="suggestion" data-question="Quais são os prazos e datas mencionados?"><span>Quais prazos aparecem?</span><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button><button type="button" class="suggestion" data-question="Compare as cláusulas de pagamento dos documentos selecionados."><span>Compare cláusulas de pagamento</span><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button></div></div>
+        <div id="chatMessages" class="chat-messages"></div>
+        <div id="progressPanel" class="processing-state hidden" aria-live="polite"><span class="typing-indicator"><i></i><i></i><i></i></span><span id="progressText">Lendo documentos…</span><div class="progress-track"><div id="progressFill"></div></div><small id="progressPercent">0%</small></div>
+        <div id="result" class="legacy-result hidden"><div class="success"><span>✓</span><div><strong>Relatório jurídico concluído</strong><p>Consulte o resumo e as evidências verificadas.</p></div></div><div class="metrics"><div><b id="numFiles">0</b><span>Arquivos</span></div><div><b id="numChunks">0</b><span>Trechos</span></div><div><b id="numEvidence">0</b><span>Evidências</span></div></div><div id="warnings"></div><div id="sections"></div><details id="evidenceInventory" class="section-preview evidence-inventory hidden" open><summary id="evidenceInventorySummary">Inventário</summary><ul id="evidenceInventoryList"></ul></details><div class="download"><a id="wordLink" href="#" class="button button-primary">Baixar relatório Word</a><a id="jsonLink" href="#" class="button button-outline">Baixar trilha JSON</a></div></div>
+        <div id="error" class="error hidden" role="alert"></div>
       </div>
+
+      <div class="chat-composer-wrap"><div id="selectedContext" class="selected-context"><svg viewBox="0 0 24 24"><path d="M6 3.5h8l4 4V20H6zM14 3.5V8h4m-9 4h6m-6 4h6"/></svg><span id="selectedContextLabel">Adicione documentos ao caso</span><button id="clearSelection" type="button" class="clear-selection hidden" aria-label="Limpar seleção">×</button></div><form id="chatForm" class="chat-composer"><textarea id="intelQuestion" maxlength="1000" rows="1" placeholder="Pergunte sobre os documentos…" aria-label="Sua pergunta" disabled></textarea><button id="intelAsk" type="submit" class="send-button" aria-label="Enviar pergunta" disabled><svg viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></form><div class="composer-note">A LexIA interpreta os trechos encontrados em cada pedido. Confira as fontes antes de usar.</div></div>
     </section>
-    <footer>LexIA Local · Inteligência assistiva, não aconselhamento jurídico · Responsabilidade e conferência profissional obrigatórias.</footer>
+
+    <aside id="biblioteca" class="knowledge-column" aria-labelledby="libraryTitle"><div class="knowledge-header"><span class="knowledge-icon"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21V5.5Zm0 0V21m4-14h8m-8 4h8"/></svg></span><div><h2 id="libraryTitle">Minha biblioteca</h2><p>Seus materiais de referência</p></div></div><p class="knowledge-intro">Adicione documentos próprios para consultar como referência nas análises.</p><div class="library-form"><label class="library-category-label" for="libraryCategory">Categoria</label><select id="libraryCategory"><option value="legislacao">Legislação</option><option value="jurisprudencia">Jurisprudência</option><option value="doutrina">Doutrina</option><option value="modelos">Modelos e peças</option><option value="outros">Outras referências</option></select><label class="library-file-label" for="libraryFiles"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg><strong>Escolher materiais</strong><span>PDF, Word, PowerPoint, Excel, e-mail, tabelas, textos e imagens</span></label><input id="libraryFiles" type="file" accept=".pdf,.docx,.pptx,.xlsx,.csv,.tsv,.txt,.md,.log,.yaml,.yml,.toml,.ini,.sql,.json,.xml,.html,.htm,.eml,.rtf,.png,.jpg,.jpeg,.tif,.tiff" multiple><button id="libraryToggle" type="button" aria-expanded="false" aria-controls="libraryBody" class="button button-outline button-wide library-toggle">Adicionar documentos</button><div id="libraryBody" class="library-body hidden"><label for="librarySource">Origem (opcional)</label><input id="librarySource" type="url" placeholder="https://..." maxlength="500"><label for="libraryTerritory">Território (opcional)</label><input id="libraryTerritory" type="text" placeholder="Brasil, SP…" maxlength="120"><label for="libraryEffective">Vigência informada (opcional)</label><input id="libraryEffective" type="text" placeholder="Data ou período" maxlength="80"><button id="libraryUpload" type="button" class="button button-primary button-wide">Salvar na biblioteca</button></div></div><p id="libraryMessage" class="inline-message" role="status" aria-live="polite"></p><div class="library-search"><label for="libraryQuery">Pesquisar no acervo</label><div class="search-control"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input id="libraryQuery" type="search" placeholder="Ex.: responsabilidade civil" aria-label="Buscar na biblioteca"><button id="librarySearch" type="button" aria-label="Buscar"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button></div></div><div id="libraryResults" class="library-results"></div><div class="library-list-heading"><h3>Documentos salvos</h3><span id="libraryCount" class="item-count">0</span></div><div id="libraryList" class="library-list"><p class="list-empty">Nenhum material adicionado.</p></div><div class="library-privacy"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><p>Seus materiais ficam nesta biblioteca e podem apoiar consultas futuras.</p></div></aside>
   </main>
   <script src="/static/app.js"></script>
 </body>

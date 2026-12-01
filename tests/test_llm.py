@@ -202,3 +202,35 @@ def test_gemini_rate_limit_falls_back_to_ollama(monkeypatch):
     monkeypatch.setattr(llm, "_cloud_request", lambda *args: (_ for _ in ()).throw(llm.LLMRateLimitError("HTTP 429")))
     monkeypatch.setattr(llm, "_request_ollama", lambda model, *args: model)
     assert llm._request("gemini", "sistema", "trecho", Extraction) == llm.os.getenv("OLLAMA_MODEL", "qwen3.5:9b")
+
+
+
+def test_cloud_invalid_structured_response_is_retried_with_correction(monkeypatch):
+    class Response:
+        status_code = 200
+        headers = {}
+        def __init__(self, content):
+            self.content = content
+        def json(self):
+            return {"choices": [{"message": {"content": self.content}}]}
+
+    class Client:
+        calls = 0
+        payloads = []
+        def __init__(self, **kwargs): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def post(self, url, headers=None, json=None):
+            Client.calls += 1
+            self.payloads.append(json)
+            if Client.calls == 1:
+                return Response("{json quebrado")
+            return Response('{"itens": [], "lacunas": []}')
+
+    monkeypatch.setattr(llm.httpx, "Client", Client)
+    monkeypatch.setenv("LEXIA_ALLOW_CLOUD", "true")
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    result = llm._cloud_request("system", "user", Extraction, "gemini")
+    assert result == Extraction()
+    assert Client.calls == 2
+    assert len(Client.payloads[-1]["messages"]) == 4
